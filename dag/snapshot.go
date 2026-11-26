@@ -66,6 +66,11 @@ func (ps *WorkflowSnapshotter) TakeSnapshot(workflow Workflow, originalConfig *c
 					}
 				}
 				nodeConfig.Runtime = &runtimeCopy
+			} else {
+				// 节点运行时已被清空（如 ResetFromNode 重置）：快照同步清除——
+				// 否则原配置里的旧终态残留进快照，下次 LoadWorkflow 后该节点
+				// 仍被当作已执行（不能改参/不会被 Rerun 重跑，重置失效）。
+				nodeConfig.Runtime = nil
 			}
 			// 更新步骤ID
 			nodeSteps := node.GetSteps()

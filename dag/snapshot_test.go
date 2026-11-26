@@ -261,3 +261,47 @@ func findSubstring(s, sub string) bool {
 	}
 	return false
 }
+
+// 回归：原配置携带旧 runtime（上一次快照的 SUCCESS），但节点运行时已被清空
+// （ResetFromNode 重置）→ 快照必须同步清掉 Runtime，否则重置在快照层失效
+// （exec 2109 实测：重置 B 后导出的快照仍 SUCCESS，UpdateConfig 报 cannot modify）。
+func TestWorkflowSnapshotter_TakeSnapshot_ClearedRuntimeSyncsNil(t *testing.T) {
+	graph := NewDGAGraph()
+	nodeA := NewDGANode("A", core.StatusUnknown)
+	nodeA.SetRuntimeStatus(&core.NodeRuntimeStatus{Id: "rt-a", Status: core.StatusSuccess})
+	nodeB := NewDGANode("B", core.StatusUnknown)
+	// B 不设置 RuntimeStatus：模拟被 ResetFromNode 清空后的状态
+	graph.AddVertex(nodeA)
+	graph.AddVertex(nodeB)
+
+	workflow := NewWorkflow(context.Background()).(*WorkflowImpl)
+	workflow.SetGraph(graph)
+
+	// 原始配置里 A/B 都残留上一次快照的 SUCCESS runtime
+	staleRt := func(id string) *core.NodeRuntimeStatus {
+		return &core.NodeRuntimeStatus{Id: id, Status: core.StatusSuccess}
+	}
+	originalConfig := &core.WorkflowConfig{
+		Version: "1.0",
+		Name:    "snapshot-cleared-test",
+		Nodes: map[string]core.NodeConfig{
+			"A": {Name: "A", Executor: "local", Runtime: staleRt("rt-a-old"),
+				Steps: []core.Step{{Name: "step1", Run: "echo a"}}},
+			"B": {Name: "B", Executor: "local", Runtime: staleRt("rt-b-old"),
+				Steps: []core.Step{{Name: "step1", Run: "echo b"}}},
+		},
+	}
+
+	snapshotter := NewWorkflowSnapshotter()
+	snapshot, err := snapshotter.TakeSnapshot(workflow, originalConfig)
+	if err != nil {
+		t.Fatalf("TakeSnapshot() error = %v", err)
+	}
+
+	if snapshot.Nodes["A"].Runtime == nil || snapshot.Nodes["A"].Runtime.Status != core.StatusSuccess {
+		t.Errorf("A（未重置）应保留 SUCCESS runtime，got %+v", snapshot.Nodes["A"].Runtime)
+	}
+	if snapshot.Nodes["B"].Runtime != nil {
+		t.Errorf("B（已重置）runtime 应为 nil，got %+v（旧状态残留）", snapshot.Nodes["B"].Runtime)
+	}
+}
