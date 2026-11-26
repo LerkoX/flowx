@@ -121,4 +121,11 @@ type Workflow interface {
 	IsModifiable() bool
 	//CurrentNode 返回当前正在执行的节点（如有）
 	CurrentNode() Node
+	// ResetFromNode 重置指定节点及其全部下游节点（沿正向边，不含循环回边方向）
+	// 的运行时状态与历史提取（metadata），使它们回到未执行态：之后 UpdateConfig
+	// 允许修改/替换这些节点（isNodeExecuted 视为未执行）、Rerun 会重新执行它们；
+	// 上游节点保持 SUCCESS，其输出继续被复用——即「从指定节点开始重跑」。
+	// 返回被重置的节点 ID 列表（BFS 序，含 nodeID 自身）。
+	// 仅可在非 RUNNING 状态调用；节点不存在返回错误。
+	ResetFromNode(nodeID string) ([]string, error)
 }

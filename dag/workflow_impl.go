@@ -634,3 +634,66 @@ func (p *WorkflowImpl) renderNodeStringWithContext(node Node, ctx map[string]any
 	}
 	return engine.EvaluateString(templateStr, ctx)
 }
+// ResetFromNode 重置指定节点及其全部下游节点的运行时状态与历史提取，
+// 使它们回到未执行态（接口语义见 workflow.go）。
+//
+// 遍历沿正向边做 BFS，排除循环回边：回边由循环尾指向循环头，若计入
+// 「下游」会把并不依赖起点的循环体误重置（visited 集合防环只保证不死循环，
+// 不能保证不误伤）。条件边同样跟随——重置后重跑时条件会基于新输出重新评估。
+func (p *WorkflowImpl) ResetFromNode(nodeID string) ([]string, error) {
+	p.mu.Lock()
+	if p.status == core.StatusRunning {
+		p.mu.Unlock()
+		return nil, core.ErrWorkflowRunning
+	}
+	if p.graph == nil {
+		p.mu.Unlock()
+		return nil, fmt.Errorf("workflow %s has no graph", p.id)
+	}
+	start, ok := p.graph.GetNode(nodeID)
+	if !ok {
+		p.mu.Unlock()
+		return nil, fmt.Errorf("node %q not found in workflow %s", nodeID, p.id)
+	}
+
+	// 回边集合（"source|target"）：遍历跳过
+	backs := map[string]bool{}
+	if bg, ok := p.graph.(interface{ BackEdges() []Edge }); ok {
+		for _, e := range bg.BackEdges() {
+			backs[e.Source().Id()+"|"+e.Target().Id()] = true
+		}
+	}
+
+	// BFS 收集起点及其全部下游（visited 防环）
+	var order []string
+	visited := map[string]bool{}
+	queue := []Node{start}
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		if visited[n.Id()] {
+			continue
+		}
+		visited[n.Id()] = true
+		order = append(order, n.Id())
+		for _, e := range p.graph.OutgoingEdges(n.Id()) {
+			if backs[n.Id()+"|"+e.Target().Id()] {
+				continue
+			}
+			if !visited[e.Target().Id()] {
+				queue = append(queue, e.Target())
+			}
+		}
+	}
+
+	for _, id := range order {
+		node, _ := p.graph.GetNode(id)
+		p.clearNodeRuntime(id, node)
+	}
+	p.mu.Unlock()
+
+	// 整体状态按节点状态重新派生（重置后必有未终结节点 → STOPPED，
+	// IsModifiable 为 true，可 UpdateConfig / Rerun）
+	p.DeriveStatusFromNodes()
+	return order, nil
+}

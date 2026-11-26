@@ -176,3 +176,8 @@ func (s *workflowSnapshot) SetMaxLoopIterations(max int) {
 
 // 预检查 workflowSnapshot 是否实现了 Workflow 接口
 var _ Workflow = (*workflowSnapshot)(nil)
+
+// ResetFromNode 快照只读：重置节点是写操作，一律拒绝
+func (s *workflowSnapshot) ResetFromNode(nodeID string) ([]string, error) {
+	return nil, errReadOnly
+}

@@ -55,6 +55,11 @@ type Runtime interface {
 	// 已执行的节点不允许删除或替换，只允许修改尚未运行的节点
 	// 除 Nodes 和 Graph 外的其他配置字段不可更新
 	UpdateConfig(ctx context.Context, id string, newConfigYAML string) error
+	// ResetFromNode 重置指定节点及其全部下游节点的运行时状态（含历史提取），
+	// 使它们回到未执行态：之后 UpdateConfig 允许修改这些节点、Rerun 会重跑它们；
+	// 上游节点保持 SUCCESS，输出继续复用。返回被重置的节点 ID 列表。
+	// 仅可在流水线非运行中调用。
+	ResetFromNode(ctx context.Context, id string, nodeID string) ([]string, error)
 	// ListWorkflows 列出所有活跃的流水线ID
 	ListWorkflows() []string
 }
