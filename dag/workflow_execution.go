@@ -370,7 +370,11 @@ func (p *WorkflowImpl) executeNodeWithLifecycle(ctx context.Context, node Node) 
 	// 获取节点的executor配置
 	executorName := node.GetExecutor()
 	if executorName == "" {
+		// 占位节点（图上声明但未配置 executor，例如仅用于视觉分组的哑节点）：
+		// 无 executor 即语义上「不执行」，保持跳过为 success；但不能静默——
+		// 打一条 warn 进日志流，避免「节点被跳过」在 Studio 里查无实证。
 		fmt.Printf("Node %s has no executor configured, skipping\n", node.Id())
+		p.pushWarnLog(ctx, node, fmt.Sprintf("node %q: no executor configured, skipped (占位节点不执行)", node.Id()))
 		p.NotifyEventForNode(WorkflowNodeFinish, node)
 		// 清理当前节点
 		p.mu.Lock()
@@ -421,12 +425,35 @@ func (p *WorkflowImpl) executeNodeWithLifecycle(ctx context.Context, node Node) 
 	return nil
 }
 
+// noStepsError 构造「节点没有可执行步骤」的错误。
+// 错误信息必须含节点 id：并行执行时同层多个节点同时失败，裸错误无法定位。
+func noStepsError(nodeID string) error {
+	return fmt.Errorf("node %q: %w（节点未物化/未提供 steps，无法执行）", nodeID, core.ErrNodeNoSteps)
+}
+
 // executeNode 执行单个节点
 func (p *WorkflowImpl) executeNode(ctx context.Context, node Node, exec executor.Executor) error {
 	steps := node.GetSteps()
 	if len(steps) == 0 {
-		fmt.Printf("Node %s has no steps to execute\n", node.Id())
-		return nil
+		// 空 steps = 没有任何可执行的命令，节点不可能产出 outputs。
+		// 此前这里只打一行控制台日志就 return nil（success），导致
+		// 「什么都没做」的节点在 Studio 里显示成功、outputs 为 null、
+		// 执行日志里查不到任何痕迹（nodeRef 未被展开器展开 → steps 为空
+		// → 全流水线空转假成功）。这里改为显式失败。
+		err := noStepsError(node.Id())
+		fmt.Printf("Node %s has no steps to execute, failing it\n", node.Id())
+
+		// 落运行时状态：节点终态 FAILED + 可读原因，而不是留 UNKNOWN 空壳
+		runtimeStatus := p.initializeNodeRuntimeStatus(node, exec)
+		p.updateNodeFinalStatus(runtimeStatus, err)
+		if runtimeStatus.Custom == nil {
+			runtimeStatus.Custom = map[string]interface{}{}
+		}
+		runtimeStatus.Custom["error"] = err.Error()
+		runtimeStatus.Custom["steps"] = 0
+		node.SetRuntimeStatus(runtimeStatus)
+
+		return err
 	}
 
 	// 1. 初始化节点运行时状态
@@ -819,6 +846,21 @@ func (p *WorkflowImpl) pushErrorLog(ctx context.Context, node Node, stepName str
 		Workflow: p.Id(),
 		Node:     node.Id(),
 		Level:    logger.LevelError,
+		Message:  msg,
+		Output:   msg,
+	})
+}
+
+// pushWarnLog 将告警（非失败，但需要可见）推送到日志流。
+// 目前仅用于「节点被跳过」这类静默行为——以前只打控制台，Studio 里查不到。
+func (p *WorkflowImpl) pushWarnLog(ctx context.Context, node Node, msg string) {
+	if p.pusher == nil || msg == "" {
+		return
+	}
+	_ = p.pusher.Push(ctx, logger.Entry{
+		Workflow: p.Id(),
+		Node:     node.Id(),
+		Level:    logger.LevelWarn,
 		Message:  msg,
 		Output:   msg,
 	})

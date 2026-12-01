@@ -100,6 +100,32 @@ Nodes:
 - 状态为 `SUCCESS`、`FAILED`、`CANCELLED` 的步骤会被跳过
 - 输出日志中会显示 "Skipping step xxx (status: SUCCESS)"
 
+### 空 steps 显式失败
+
+节点没有任何 `steps` 时**不会再被当作成功**（历史上只往控制台打一行
+`no steps to execute` 就返回成功，导致「什么都没做」的节点看起来成功：
+执行日志里没有痕迹、`outputs` 为 `null`，排查成本极高——典型如配置展开器
+漏展开 `nodeRef`，节点存在但 `steps` 为空，整条流水线空转假成功）。
+
+现在的行为：
+
+- 节点直接判 **FAILED**，写 `NodeRuntimeStatus.Custom["error"]` 与 `Custom["steps"]=0`；
+- 错误推入执行日志流（`error` 级别），信息形如：
+  `node "A": no steps to execute（节点未物化/未提供 steps，无法执行）`；
+- 错误可用 `errors.Is(err, core.ErrNodeNoSteps)` 判别；
+- 流水线整体随之失败。
+
+仍然**允许**「不执行」的合法场景（判据）：
+
+| 场景 | 判据 | 行为 |
+|---|---|---|
+| 续跑/重跑跳过已完成节点 | 节点 `runtime.status == SUCCESS`（`shouldSkipNode`） | 跳过，保持 SUCCESS |
+| 占位节点（无 executor） | `node.executor == ""` | 跳过，保持成功，但推一条 `warn` 日志 |
+| 恢复执行跳过已完成步骤 | 节点有 steps，其中部分步骤状态为 SUCCESS/FAILED/CANCELLED | 仍执行节点，只跳过这些步骤 |
+
+即：**空 `steps` 是配置错误**（节点未物化），而「跳过」由节点状态 / 步骤状态
+表达，两条路径互不干扰。
+
 ## 状态管理
 
 ### NodeRuntimeStatus

@@ -47,6 +47,15 @@ func (r *recordingPusher) errorEntries() []logger.Entry {
 	return out
 }
 
+// allEntries 返回所有推送日志（含 warn/info 等非 error 级别）
+func (r *recordingPusher) allEntries() []logger.Entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]logger.Entry, len(r.entries))
+	copy(out, r.entries)
+	return out
+}
+
 func newLocalProvider() *provider.Provider {
 	p := provider.NewProvider()
 	p.RegisterExecutor("local", provider.ExecutorConfig{

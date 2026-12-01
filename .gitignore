@@ -28,5 +28,7 @@ node_modules/
 .playwright-mcp
 .opencode/
 .codegraph/
+
+# pi / vibe-coding 产物：.flowx/ 为工作流落点，.pi-vibe/ 为会话目录（含会话记录、检查点、临时产物）
 .flowx/
 .pi-vibe/
