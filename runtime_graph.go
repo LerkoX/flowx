@@ -568,6 +568,12 @@ func (r *RuntimeImpl) UpdateConfig(ctx context.Context, id string, newConfigYAML
 		return err
 	}
 
+	// 节点显示名（Name）单独合并：nodeConfigEqual 明确忽略 Name（不影响执行语义），
+	// 因此改名不会进修改集，也不会触发「已执行节点不可改」；不在这里落库的话，
+	// 续跑快照里改的标题会被静默丢弃——导出快照仍回旧名（2026-12-01 exec 2151 实测）。
+	// 已执行节点同样允许改名：它只影响画布/快照展示，不改变执行结果。
+	applyNodeDisplayNames(r, id, newConfig)
+
 	if mods.IsEmpty() {
 		return nil
 	}
@@ -812,6 +818,34 @@ func (r *RuntimeImpl) computeNodeModifications(oldConfig, newConfig *core.Workfl
 	}
 
 	return mods, nil
+}
+
+// applyNodeDisplayNames 把新配置里的节点显示名合并进运行中配置（就地修改）。
+//
+// Name 只用于画布/快照展示，不参与执行（nodeConfigEqual 忽略它），所以这里对
+// 所有节点（含已执行节点）直接覆盖，不需要经过图修改流程。空名跳过，避免
+// 「编写态没写 name」把已有标题清掉。
+func applyNodeDisplayNames(r *RuntimeImpl, id string, newConfig *core.WorkflowConfig) {
+	if newConfig == nil || len(newConfig.Nodes) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	config, ok := r.workflowConfigs[id]
+	if !ok || config == nil || config.Nodes == nil {
+		return
+	}
+	for nodeName, nodeCfg := range newConfig.Nodes {
+		if strings.TrimSpace(nodeCfg.Name) == "" {
+			continue
+		}
+		current, exists := config.Nodes[nodeName]
+		if !exists || current.Name == nodeCfg.Name {
+			continue
+		}
+		current.Name = nodeCfg.Name
+		config.Nodes[nodeName] = current
+	}
 }
 
 // nodeConfigEqual 比较两个 core.NodeConfig 是否相等（忽略 Runtime 字段）
