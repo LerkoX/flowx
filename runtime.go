@@ -60,6 +60,10 @@ type Runtime interface {
 	// 上游节点保持 SUCCESS，输出继续复用。返回被重置的节点 ID 列表。
 	// 仅可在流水线非运行中调用。
 	ResetFromNode(ctx context.Context, id string, nodeID string) ([]string, error)
+	// ResetFromNodes 重置多个节点及其全部下游节点的运行时状态（含历史提取），
+	// 对每个 nodeID 独立 DFS 收集「该节点+后续」，合并去重（并集去重）。
+	// 仅可在流水线非运行中调用。
+	ResetFromNodes(ctx context.Context, id string, nodeIDs []string) ([]string, error)
 	// ListWorkflows 列出所有活跃的流水线ID
 	ListWorkflows() []string
 }
